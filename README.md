@@ -8,6 +8,8 @@ Zero-dependency Python CLI. Answers two questions in under a minute:
 2. **Is my repository ready: SBOM, disclosure policy, CVE posture?** (`scan`)
 
 > Reporting duties under CRA Article 14 are binding **since 11 September 2026** (24-hour ENISA early warning). Full conformity applies **11 December 2027**. Not legal advice — engineering readiness only.
+>
+> Legal basis: Regulation (EU) 2024/2847, **OJ L, 2024/2847, 20.11.2024** (ELI: http://data.europa.eu/eli/reg/2024/2847/oj). For Annex III Class I, self-assessment (internal control, module A) is only available where harmonised standards, common specifications, or a European cybersecurity certification scheme at assurance level at least "substantial" are applied in full; otherwise notified-body module B+C or module H applies (Art. 32(2)).
 
 ## Install
 
@@ -42,13 +44,15 @@ python cra_check.py scan --path . --format json --min-score 40
 ## Sample output
 
 ```text
-=== CRA Repository Audit Complete: Acme Gateway (Score: 55/100) ===
+=== CRA Repository Audit Complete: Acme Gateway (Score: 40/100) ===
   [PASS] Coordinated Vulnerability Disclosure Contact: SECURITY.md / security.txt found
   [WARN] Deterministic Dependency Lockfiles: No standard lockfile detected at repo root
-  [FAIL] Machine-Readable SBOM (CycloneDX/SPDX): No SBOM found and `syft` not installed on PATH
-  [PASS] Automated CI/CD Pipeline: CI configuration detected
-  [SKIP] Known Exploitable Vulnerabilities Check: Install `trivy` or `grype`
+  [FAIL] Machine-Readable SBOM (CycloneDX/SPDX): No SBOM found; syft did not produce an SBOM (syft not installed on PATH)
+  [PASS] Automated CI/CD Pipeline: CI configuration detected for automated release SBOMs
+  [SKIP] Known Exploitable Vulnerabilities Check: Install `trivy` or `grype` for automated CVE triage
 ```
+
+A generated SBOM is only accepted as evidence when it parses and contains at least one component; a stale SBOM left in a reused `--out-dir` is never scanned or reported as current. An empty or failed vulnerability scan is reported as `SKIP` with the reason — never as "0 CVEs PASS". `grype` is tried whenever `trivy` produces no usable scan result.
 
 ## What it checks
 

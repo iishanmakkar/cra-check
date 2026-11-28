@@ -1,15 +1,16 @@
 # EU CRA Technical Readiness Audit — cra-check (`v1.1.0`)
-**Generated:** 2026-11-28 08:29 UTC | **Readiness Score:** `60/100`
+**Generated:** 2026-11-28 15:53 UTC | **Readiness Score:** `40/100`
 **Classification hint:** `DEFAULT_CATEGORY (likely)`
+**Legal basis:** Regulation (EU) 2024/2847, OJ L, 2024/2847, 20.11.2024 (ELI: http://data.europa.eu/eli/reg/2024/2847/oj)
 
-> *Disclaimer: Engineering readiness assessment only; does not constitute legal advice under Regulation (EU) 2024/2847.*
+> *Disclaimer: Engineering readiness assessment only; not legal advice under Regulation (EU) 2024/2847, OJ L, 2024/2847, 20.11.2024 (ELI: http://data.europa.eu/eli/reg/2024/2847/oj)*
 
 ## Audit Summary
 | Check | Status | Details |
 | :--- | :--- | :--- |
 | Coordinated Vulnerability Disclosure Contact | **PASS** | SECURITY.md / security.txt found |
-| Deterministic Dependency Lockfiles | **PASS** | Found: pyproject.toml |
-| Machine-Readable SBOM (CycloneDX/SPDX) | **FAIL** | No SBOM found and `syft` not installed on PATH |
+| Deterministic Dependency Lockfiles | **WARN** | No standard lockfile detected at repo root |
+| Machine-Readable SBOM (CycloneDX/SPDX) | **FAIL** | No SBOM found; syft did not produce an SBOM (syft not installed on PATH) |
 | Automated CI/CD Pipeline | **PASS** | CI configuration detected for automated release SBOMs |
 | Known Exploitable Vulnerabilities Check | **SKIP** | Install `trivy` or `grype` for automated CVE triage |
 

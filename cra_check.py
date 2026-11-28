@@ -19,10 +19,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 VERSION = "1.1.0"
+OJ_CITATION = "Regulation (EU) 2024/2847, OJ L, 2024/2847, 20.11.2024 (ELI: http://data.europa.eu/eli/reg/2024/2847/oj)"
+DISCLAIMER = "Engineering readiness assessment only; not legal advice under " + OJ_CITATION
 
 LOCKFILES = [
     "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "requirements.txt",
-    "pyproject.toml", "poetry.lock", "Pipfile.lock", "Cargo.lock", "go.mod",
+    "poetry.lock", "Pipfile.lock", "Cargo.lock", "go.mod",
     "pom.xml", "build.gradle", "build.gradle.kts", "composer.json", "Gemfile.lock",
 ]
 
@@ -138,7 +140,11 @@ def run_scope_wizard(output_path: str) -> Dict[str, Any]:
         conformity = "Mandatory Third-Party Notified Body Assessment (Module B+C or H)"
     elif is_class_i:
         category = "IMPORTANT_CLASS_I_ANNEX_III"
-        conformity = "Self-Assessment ONLY IF Harmonized Standards (EN 40000) applied in full; otherwise Notified Body"
+        conformity = (
+            "Internal control (module A) only if harmonised standards, common specifications, or a "
+            "European cybersecurity certification scheme at assurance level at least 'substantial' "
+            "(Art. 27) are applied in full; otherwise notified-body module B+C or module H (Art. 32(2))"
+        )
     else:
         category = "DEFAULT_CATEGORY"
         conformity = "Internal Control / Self-Declaration of Conformity (Module A)"
@@ -162,6 +168,7 @@ def run_scope_wizard(output_path: str) -> Dict[str, Any]:
         "product": product_name,
         "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "in_scope": True,
+        "legal_basis": OJ_CITATION,
         "classification": category,
         "conformity_pathway": conformity,
         "reporting_deadlines": {
@@ -178,6 +185,7 @@ def run_scope_wizard(output_path: str) -> Dict[str, Any]:
     print("\n==================== CRA SCOPE SUMMARY ====================")
     print(f"Product          : {product_name}")
     print("Status           : IN SCOPE (Regulation (EU) 2024/2847)")
+    print(f"Legal basis      : {OJ_CITATION}")
     print(f"Category         : {category}")
     print(f"Conformity Path  : {conformity}")
     print(f"CSIRT Route      : {csirt_route}")
@@ -226,7 +234,9 @@ def run_external_sbom_and_scan(repo_path: Path, out_dir: Path) -> Dict[str, Any]
         "grype_installed": shutil.which("grype") is not None,
         "generated_sbom": None,
         "component_count": 0,
+        "sbom_generated_this_run": False,
         "vuln_summary": None,
+        "vuln_scan_note": None,
     }
 
     if tool_status["syft_installed"]:
@@ -235,43 +245,78 @@ def run_external_sbom_and_scan(repo_path: Path, out_dir: Path) -> Dict[str, Any]
                 ["syft", f"dir:{repo_path}", "-o", f"cyclonedx-json={sbom_file}"],
                 check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
-            tool_status["generated_sbom"] = str(sbom_file)
+            # Only trust the file if it parses; report the component count from it.
             sbom_data = json.loads(sbom_file.read_text(encoding="utf-8"))
-            tool_status["component_count"] = len(sbom_data.get("components", []))
+            components = sbom_data.get("components", []) if isinstance(sbom_data, dict) else []
+            tool_status["component_count"] = len(components) if isinstance(components, list) else 0
+            tool_status["generated_sbom"] = str(sbom_file)
+            tool_status["sbom_generated_this_run"] = True
+        except subprocess.CalledProcessError as exc:
+            tool_status["component_count"] = 0
+            tool_status["syft_error"] = (exc.stderr or exc.stdout or str(exc)).strip()
         except Exception as exc:
+            tool_status["component_count"] = 0
             tool_status["syft_error"] = str(exc)
+
+    # A stale SBOM left in a reused --out-dir is never scanned or reported as current.
+    sbom_target = str(sbom_file) if tool_status["sbom_generated_this_run"] else None
 
     if tool_status["trivy_installed"]:
         try:
-            target = str(sbom_file) if sbom_file.exists() else str(repo_path)
-            cmd = ["trivy", "sbom" if sbom_file.exists() else "fs", "--format", "json", "--quiet", target]
+            target = sbom_target or str(repo_path)
+            cmd = ["trivy", "sbom" if sbom_target else "fs", "--format", "json", "--quiet", target]
             proc = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             trivy_data = json.loads(proc.stdout)
+            results = trivy_data.get("Results", []) if isinstance(trivy_data, dict) else []
+            results = results if isinstance(results, list) else []
             counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
-            for res in trivy_data.get("Results", []):
+            for res in results:
+                if not isinstance(res, dict):
+                    continue
                 for vuln in res.get("Vulnerabilities", []) or []:
                     sev = vuln.get("Severity", "UNKNOWN").upper()
                     if sev in counts:
                         counts[sev] += 1
-            tool_status["vuln_summary"] = {"scanner": "trivy", "counts": counts}
+            if results:
+                tool_status["vuln_summary"] = {"scanner": "trivy", "counts": counts}
+            else:
+                tool_status["vuln_scan_note"] = "trivy returned no scan results (empty output) — cannot claim 0 CVEs"
         except Exception as exc:
             tool_status["trivy_error"] = str(exc)
-    elif tool_status["grype_installed"]:
+
+    # Fall back to grype whenever trivy produced no usable scan (not just when trivy is absent).
+    if not tool_status.get("vuln_summary") and tool_status["grype_installed"]:
         try:
-            target = f"sbom:{sbom_file}" if sbom_file.exists() else f"dir:{repo_path}"
+            target = f"sbom:{sbom_file}" if sbom_target else f"dir:{repo_path}"
             proc = subprocess.run(
                 ["grype", target, "-o", "json"],
                 check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
             grype_data = json.loads(proc.stdout)
+            matches = grype_data.get("matches", []) if isinstance(grype_data, dict) else []
+            matches = matches if isinstance(matches, list) else []
             counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
-            for match in grype_data.get("matches", []):
+            for match in matches:
                 sev = match.get("vulnerability", {}).get("severity", "UNKNOWN").upper()
                 if sev in counts:
                     counts[sev] += 1
-            tool_status["vuln_summary"] = {"scanner": "grype", "counts": counts}
+            if matches:
+                tool_status["vuln_summary"] = {"scanner": "grype", "counts": counts}
+                tool_status["vuln_scan_note"] = None
+            else:
+                tool_status["vuln_scan_note"] = "grype returned no scan results (empty output) — cannot claim 0 CVEs"
         except Exception as exc:
             tool_status["grype_error"] = str(exc)
+
+    if not tool_status.get("vuln_summary") and not tool_status.get("vuln_scan_note"):
+        if tool_status.get("trivy_error"):
+            tool_status["vuln_scan_note"] = f"trivy scan failed: {tool_status['trivy_error']} — CVE posture not verified"
+        elif tool_status.get("grype_error"):
+            tool_status["vuln_scan_note"] = f"grype scan failed: {tool_status['grype_error']} — CVE posture not verified"
+        elif not tool_status["trivy_installed"] and not tool_status["grype_installed"]:
+            tool_status["vuln_scan_note"] = "Install `trivy` or `grype` for automated CVE triage"
+        else:
+            tool_status["vuln_scan_note"] = "vulnerability scanner produced no usable result — CVE posture not verified"
 
     return tool_status
 
@@ -280,7 +325,11 @@ def run_repo_audit(repo_dir: str, product_name: str, version: str, out_dir_str: 
                    fmt: str = "md", min_score: int = None) -> int:
     repo_path = Path(repo_dir).resolve()
     out_dir = Path(out_dir_str).resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(f"Error: cannot create output directory '{out_dir}': {exc}", file=sys.stderr)
+        sys.exit(2)
 
     if not repo_path.exists():
         print(f"Error: Path '{repo_path}' does not exist.", file=sys.stderr)
@@ -290,7 +339,13 @@ def run_repo_audit(repo_dir: str, product_name: str, version: str, out_dir_str: 
     has_security_txt = any(
         (repo_path / p).exists() for p in ["security.txt", ".well-known/security.txt", "public/.well-known/security.txt"]
     )
-    has_ci_workflow = (repo_path / ".github" / "workflows").exists() or (repo_path / ".gitlab-ci.yml").exists()
+    workflows = repo_path / ".github" / "workflows"
+    has_gh_workflow = workflows.is_dir() and any(
+        p.is_file() and p.suffix.lower() in (".yml", ".yaml") for p in workflows.iterdir()
+    )
+    gitlab_ci = repo_path / ".gitlab-ci.yml"
+    has_gitlab_ci = gitlab_ci.is_file() and gitlab_ci.stat().st_size > 0
+    has_ci_workflow = has_gh_workflow or has_gitlab_ci
     found_lockfiles = detect_files(repo_path, LOCKFILES)
     found_sboms = detect_files(repo_path, EXISTING_SBOM_PATTERNS)
 
@@ -312,15 +367,23 @@ def run_repo_audit(repo_dir: str, product_name: str, version: str, out_dir_str: 
     else:
         findings.append({"check": "Deterministic Dependency Lockfiles", "status": "WARN", "detail": "No standard lockfile detected at repo root"})
 
-    if found_sboms or ext["generated_sbom"]:
+    generated_ok = ext["sbom_generated_this_run"] and ext["component_count"] > 0
+    if found_sboms or generated_ok:
         score += 30
-        detail = (
-            f"Generated {ext['generated_sbom']} ({ext['component_count']} components)"
-            if ext["generated_sbom"] else f"Existing SBOM: {', '.join(found_sboms)}"
-        )
+        if generated_ok:
+            detail = f"Generated {ext['generated_sbom']} ({ext['component_count']} components)"
+        else:
+            detail = f"Existing SBOM: {', '.join(found_sboms)}"
         findings.append({"check": "Machine-Readable SBOM (CycloneDX/SPDX)", "status": "PASS", "detail": detail})
     else:
-        findings.append({"check": "Machine-Readable SBOM (CycloneDX/SPDX)", "status": "FAIL", "detail": "No SBOM found and `syft` not installed on PATH"})
+        detail = "No SBOM found; syft did not produce an SBOM"
+        if ext.get("generated_sbom") and ext["component_count"] == 0:
+            detail = "SBOM generated but contains 0 components — not accepted as evidence"
+        elif not ext.get("syft_installed"):
+            detail += " (syft not installed on PATH)"
+        elif ext.get("syft_error"):
+            detail += f" — syft error: {ext['syft_error']}"
+        findings.append({"check": "Machine-Readable SBOM (CycloneDX/SPDX)", "status": "FAIL", "detail": detail})
 
     if has_ci_workflow:
         score += 15
@@ -338,7 +401,9 @@ def run_repo_audit(repo_dir: str, product_name: str, version: str, out_dir_str: 
         else:
             findings.append({"check": "Known Exploitable Vulnerabilities Check", "status": "FAIL", "detail": f"{crit} Critical, {high} High CVEs detected ({vuln_summary['scanner']})"})
     else:
-        findings.append({"check": "Known Exploitable Vulnerabilities Check", "status": "SKIP", "detail": "Install `trivy` or `grype` for automated CVE triage"})
+        # An empty/failed scan must not be reported as "0 CVEs PASS".
+        reason = ext.get("vuln_scan_note") or "Vulnerability scan did not produce a usable result — CVE posture not verified"
+        findings.append({"check": "Known Exploitable Vulnerabilities Check", "status": "SKIP", "detail": reason})
 
     report_md = out_dir / "cra-readiness-report.md"
     now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -349,8 +414,10 @@ def run_repo_audit(repo_dir: str, product_name: str, version: str, out_dir_str: 
             "product": product_name, "version": version,
             "timestamp_utc": now_str, "readiness_score": score,
             "classification_hint": hint,
+            "legal_basis": OJ_CITATION,
+            "external_tools": ext,
             "findings": findings,
-            "disclaimer": "Engineering readiness assessment only; not legal advice under Regulation (EU) 2024/2847.",
+            "disclaimer": DISCLAIMER,
         }
         (out_dir / "cra-readiness-report.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
         print(json.dumps(payload, indent=2))
@@ -364,8 +431,9 @@ def run_repo_audit(repo_dir: str, product_name: str, version: str, out_dir_str: 
         f"**Generated:** {now_str} | **Readiness Score:** `{score}/100`",
         f"**Classification hint:** `{hint['hint']}`"
         + (f" — matched signals: {', '.join(hint['matched'])}" if hint["matched"] else ""),
+        f"**Legal basis:** {OJ_CITATION}",
         "",
-        "> *Disclaimer: Engineering readiness assessment only; does not constitute legal advice under Regulation (EU) 2024/2847.*",
+        f"> *Disclaimer: {DISCLAIMER}*",
         "",
         "## Audit Summary",
         "| Check | Status | Details |",
