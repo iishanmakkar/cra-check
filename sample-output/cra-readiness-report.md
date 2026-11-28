@@ -1,5 +1,5 @@
 # EU CRA Technical Readiness Audit — cra-check (`v1.1.0`)
-**Generated:** 2026-11-28 05:46 UTC | **Readiness Score:** `60/100`
+**Generated:** 2026-11-28 08:29 UTC | **Readiness Score:** `60/100`
 **Classification hint:** `DEFAULT_CATEGORY (likely)`
 
 > *Disclaimer: Engineering readiness assessment only; does not constitute legal advice under Regulation (EU) 2024/2847.*
