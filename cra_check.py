@@ -910,7 +910,7 @@ def main() -> None:
     scope_p.add_argument("-o", "--output", default="cra-scope-report.json", help="Output JSON path")
 
     scan_p = sub.add_parser("scan", help="Audit repository for CRA SBOM, disclosure policy, and CVE readiness")
-    scan_p.add_argument("--path", default=".", help="Repository directory to scan")
+    scan_p.add_argument("--path", "--repo", dest="path", default=".", help="Repository directory to scan")
     scan_p.add_argument("--name", default="Product", help="Product name")
     scan_p.add_argument("--version", default="1.0.0", help="Product release version")
     scan_p.add_argument("--out-dir", default="./cra-audit-output", help="Directory for SBOM and report")
@@ -919,7 +919,7 @@ def main() -> None:
 
     # NEW subcommands
     sim_p = sub.add_parser("simulate", help="5-day delivery simulator — what gets built for YOUR repo")
-    sim_p.add_argument("--path", default=".", help="Repository directory")
+    sim_p.add_argument("--path", "--repo", dest="path", default=".", help="Repository directory")
     sim_p.add_argument("--name", default="Product", help="Product name")
 
     letter_p = sub.add_parser("letter", help="Generate EU importer readiness letter")
@@ -936,11 +936,14 @@ def main() -> None:
     comp_p = sub.add_parser("compare", help="Competitor price comparison")
 
     runbook_p = sub.add_parser("runbook", help="ENISA Article 14 incident runbook")
+    runbook_p.add_argument("--company", default="Your Company", help="Company name")
+    runbook_p.add_argument("--product", default="Product", help="Product name")
     runbook_p.add_argument("--csirt", default="National CSIRT of your primary EU Importer", help="CSIRT route")
     runbook_p.add_argument("--oncall", default="On-call: +1-555-0100", help="On-call names/numbers")
 
     badge_p = sub.add_parser("badge", help="Generate 'Ready for EU Importer' README badge")
     badge_p.add_argument("--product", default="Product", help="Product name")
+    badge_p.add_argument("--company", default="Your Company", help="Company name")
 
     args = parser.parse_args()
     if args.command is None:
